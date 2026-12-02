@@ -105,6 +105,30 @@ class BridgeTests(unittest.TestCase):
             tof.close()
         self.assertFalse(laser.ranging)
 
+    def test_missing_laser_retries_without_stopping_anything(self):
+        attempts = []
+        laser = FakeLaser(120.0)
+        def opener():
+            attempts.append(1)
+            if len(attempts) < 3:
+                raise ValueError("No I2C device at address: 0x29")
+            return laser
+        tof = TimeOfFlight(opener=opener, retry_seconds=0.02)  # must not raise
+        try:
+            for _ in range(200):
+                if tof.distance_cm() is not None:
+                    break
+                time.sleep(0.01)
+            self.assertGreaterEqual(len(attempts), 3)
+            self.assertEqual(tof.distance_cm(), 120.0)
+            self.assertIsNone(tof.error)
+        finally:
+            tof.close()
+        # While the laser is missing, the bridge still sends the ultrasonic reading.
+        packet = fuse(measurement("boom", 150, 4), tof_reading(None, 4.0), FOOT)
+        self.assertAlmostEqual(packet["distance_m"], 1.5)
+        self.assertEqual(packet["range_status"], "valid")
+
     def test_laser_options(self):
         args = parse_args(["--tof"])
         self.assertTrue(args.tof)

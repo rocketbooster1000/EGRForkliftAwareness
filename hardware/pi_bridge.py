@@ -367,8 +367,11 @@ def make_handler(state, site_root, token, allowed_origins=(), light=None):
 
         def log_message(self, fmt, *args):
             # Deliberately omit query strings so image connection keys never enter logs.
-            if not self.path.startswith("/api/reading"):
-                logging.info("%s %s", self.client_address[0], urlsplit(self.path).path)
+            # Skip the website's routine polls (readings, light status); keep everything else.
+            route = urlsplit(self.path).path
+            if route == "/api/reading" or (self.command == "GET" and route == "/api/light"):
+                return
+            logging.info("%s %s %s", self.client_address[0], self.command, route)
 
     return Handler
 
