@@ -52,7 +52,7 @@ function log(message, level = 'clear') {
 }
 function buildSensors() {
   // Each row shows its zones on a 0–15 ft strip, so range changes are visible immediately.
-  $('sensorList').innerHTML = ids.map(id => `<div class="sensor" id="sensor-${id}" tabindex="-1"><div class="sensor-head"><span class="sensor-name">${title(id)} sensor</span><span class="reading" id="reading-${id}">—</span></div><div class="sensor-status" id="status-${id}"></div><p class="hardware-meta" id="hardware-${id}" hidden></p><div class="range-strip" aria-hidden="true"><span class="zone tone" id="zoneTone-${id}"></span><span class="zone beep" id="zoneBeep-${id}"></span><i class="strip-light" id="lightTick-${id}" hidden></i><i class="strip-marker" id="marker-${id}" hidden></i></div><div class="strip-scale" aria-hidden="true"><span>0</span><span>5</span><span>10</span><span>15 ft</span></div><div id="ranges-${id}" class="sensor-range-controls range-pair"><div><label class="range-label" for="maxRange-${id}">Max range <output id="maxRangeValue-${id}"></output></label><input type="range" id="maxRange-${id}" min="1" max="15" step="0.1" value="${L.metersToFeet(sensors[id].maxRange).toFixed(1)}"></div><div><label class="range-label" for="fullTone-${id}">Full tone at <output id="fullToneValue-${id}"></output></label><input class="critical-range" type="range" id="fullTone-${id}" min="0.1" max="14.9" step="0.1" value="${L.metersToFeet(sensors[id].fullTone).toFixed(1)}"></div></div></div>`).join('');
+  $('sensorList').innerHTML = ids.map(id => `<div class="sensor" id="sensor-${id}" tabindex="-1"><div class="sensor-head"><span class="sensor-name">${title(id)} sensor</span><span class="reading-wrap" tabindex="0" aria-describedby="readingTip-${id}"><span class="reading" id="reading-${id}">—</span><span class="readout-tip" id="readingTip-${id}" role="tooltip" aria-hidden="true"></span></span></div><div class="sensor-status" id="status-${id}"></div><p class="hardware-meta" id="hardware-${id}" hidden></p><div class="range-strip" aria-hidden="true"><span class="zone tone" id="zoneTone-${id}"></span><span class="zone beep" id="zoneBeep-${id}"></span><i class="strip-light" id="lightTick-${id}" hidden></i><i class="strip-marker" id="marker-${id}" hidden></i></div><div class="strip-scale" aria-hidden="true"><span>0</span><span>5</span><span>10</span><span>15 ft</span></div><div id="ranges-${id}" class="sensor-range-controls range-pair"><div><label class="range-label" for="maxRange-${id}">Max range <output id="maxRangeValue-${id}"></output></label><input type="range" id="maxRange-${id}" min="1" max="15" step="0.1" value="${L.metersToFeet(sensors[id].maxRange).toFixed(1)}"></div><div><label class="range-label" for="fullTone-${id}">Full tone at <output id="fullToneValue-${id}"></output></label><input class="critical-range" type="range" id="fullTone-${id}" min="0.1" max="14.9" step="0.1" value="${L.metersToFeet(sensors[id].fullTone).toFixed(1)}"></div></div></div>`).join('');
   ids.forEach(id => ['maxRange', 'fullTone'].forEach(key => $(`${key}-${id}`).addEventListener('input', e => {
     if (sharedRanges) return;
     applyDistanceSettings(sensors[id], key, Number($('maxRange-' + id).value), Number($('fullTone-' + id).value));
@@ -69,10 +69,34 @@ function buildSensors() {
     distanceSettingsChanged();
   });
   syncRangeControls();
-  $('mapReadouts').innerHTML = ids.map(id => `<button type="button" id="map-${id}" class="map-readout" title="${title(id)} sensor settings"><span>${title(id)}</span><strong>—</strong></button>`).join('');
+  $('mapReadouts').innerHTML = ids.map(id => `<button type="button" id="map-${id}" class="map-readout" aria-describedby="mapTip-${id}"><span>${title(id)}</span><strong>—</strong><em class="readout-warn" id="mapWarn-${id}" hidden>⚠ Sensors disagree</em><span class="readout-tip" id="mapTip-${id}" role="tooltip" aria-hidden="true"></span></button>`).join('');
   ids.forEach(id => $('map-' + id).onclick = event => { event.stopPropagation(); openQuick('sensor', id); });
 }
 function demoPoints(distance) { return L.demoScan(distance); }
+// A Pi with both an ultrasonic and a laser (ToF) sensor sends each reading. The
+// dashboard shows their average; alerts use the Pi's distance, which is the closer
+// reading whenever the two sensors disagree.
+function freshFusion(s, now) {
+  const fusion = s.hardware?.fusion;
+  return fusion && now - s.hardware.updated < L.STALE_MS ? fusion : null;
+}
+function shownDistance(s, now) {
+  const fusion = freshFusion(s, now);
+  return fusion && Number.isFinite(fusion.average) ? fusion.average : s.distance;
+}
+function sourceText(source) {
+  if (Number.isFinite(source.distance)) return formatDistance(source.distance);
+  return source.status === 'at_limit' ? 'nothing within ' + formatDistance(source.max, 1) : 'unavailable';
+}
+function fusionLines(fusion) {
+  const lines = ['Ultrasonic: ' + sourceText(fusion.ultrasonic), 'Laser (ToF): ' + sourceText(fusion.tof)];
+  const both = Number.isFinite(fusion.ultrasonic.distance) && Number.isFinite(fusion.tof.distance);
+  if (both) lines.push('Difference: ' + formatDistance(fusion.difference));
+  if (fusion.mismatch) lines.push(`⚠ The sensors disagree by more than ${formatDistance(fusion.threshold, 1)}. Alerts use the closer reading.`);
+  else if (both) lines.push('Shown: average of both sensors');
+  return lines;
+}
+function setText(element, text) { if (element.textContent !== text) element.textContent = text; }
 function renderSensors() {
   const now = Date.now();
   let winner = null;
@@ -86,21 +110,31 @@ function renderSensors() {
     }
     // Toggle only state classes so the Settings highlight (flash) is not wiped every frame.
     ['stale', 'clear', 'approaching', 'close'].forEach(state => $(`sensor-${id}`).classList.toggle(state, state === next));
-    $(`reading-${id}`).innerHTML = next === 'stale' ? '— <small>ft</small>' : `${L.metersToFeet(s.distance).toFixed(2)} <small>ft</small>`;
+    const fusion = freshFusion(s, now), shown = shownDistance(s, now), mismatch = !!fusion?.mismatch;
+    $(`reading-${id}`).innerHTML = next === 'stale' ? '— <small>ft</small>' : `${L.metersToFeet(shown).toFixed(2)} <small>ft</small>`;
     $(`status-${id}`).textContent = (mode === 'demo' ? '' : 'LIVE · ') + ({ clear: 'OUTSIDE ALERT RANGE', approaching: 'INTENSITY ' + Math.round(profile.progress * 100) + '%', close: 'FULL TONE', stale: 'NO FRESH DATA' }[next]);
+    if (mismatch && next !== 'stale') $(`status-${id}`).textContent = 'LIVE · SENSORS DISAGREE · ALERTING ON CLOSER READING';
+    if (fusion && mismatch !== !!s.mismatch) {
+      log(mismatch ? `${title(id)}: sensors disagree (ultrasonic ${sourceText(fusion.ultrasonic)}, laser ${sourceText(fusion.tof)}). Alerting on the closer reading.` : `${title(id)}: ultrasonic and laser agree again.`, mismatch ? 'approaching' : 'clear');
+    }
+    s.mismatch = mismatch;
+    const tip = fusion ? fusionLines(fusion).join('\n') : '';
+    setText($(`readingTip-${id}`), tip); setText($(`mapTip-${id}`), tip);
+    $(`mapWarn-${id}`).hidden = !mismatch;
     const hardware = s.hardware, hardwareFresh = hardware && now - hardware.updated < L.STALE_MS;
     const metadata = $('hardware-' + id); metadata.hidden = !hardware;
+    const people = hardwareFresh ? (hardware.people === null ? 'people detection unavailable' : hardware.people + ' people detected') + (hardware.newObject ? ' · NEW OBJECT' : '') : '';
     if (hardwareFresh) {
-      metadata.textContent = 'Ultrasonic · limit ' + formatDistance(hardware.maxRange) + ' · ' + (hardware.people === null ? 'people detection unavailable' : hardware.people + ' people detected') + (hardware.newObject ? ' · NEW OBJECT' : '');
+      metadata.textContent = (fusion ? 'Ultrasonic ' + sourceText(fusion.ultrasonic) + ' · Laser ' + sourceText(fusion.tof) : 'Ultrasonic · limit ' + formatDistance(hardware.maxRange)) + ' · ' + people;
       if (hardware.rangeStatus === 'at_limit') $('status-' + id).textContent = 'LIVE · AT SENSOR LIMIT / NO EXACT DISTANCE';
     } else if (hardware) metadata.textContent = 'Hardware feed unavailable';
     // Keep Pi detections visible on the dashboard camera card as well.
     const note = cameras[id].piBase && $('camera-' + id).querySelector('.cam-note');
-    if (note) note.textContent = hardwareFresh ? (hardware.people === null ? 'People detection unavailable' : hardware.people + ' people detected') + (hardware.newObject ? ' · NEW OBJECT' : '') : 'Camera + calibrated ultrasonic sensor';
+    if (note) note.textContent = hardwareFresh ? (mismatch ? '⚠ Sensors disagree · ' : '') + people.charAt(0).toUpperCase() + people.slice(1) : 'Camera + distance sensors';
     ['maxRange', 'fullTone'].forEach(key => $(`${key}Value-${id}`).textContent = formatDistance(s[key], 1));
     renderRangeStrip(id, next);
-    $(`map-${id}`).className = 'map-readout ' + next;
-    $(`map-${id}`).querySelector('strong').textContent = next === 'stale' ? 'No data' : formatDistance(s.distance);
+    $(`map-${id}`).className = 'map-readout ' + next + (mismatch ? ' mismatch' : '');
+    $(`map-${id}`).querySelector('strong').textContent = next === 'stale' ? 'No data' : formatDistance(shown);
     if (profile.active && (!winner || profile.progress > winner.progress)) winner = { ...profile, sensor: id };
   });
   audio.setProfile(soundOn ? winner : null);
@@ -379,11 +413,14 @@ function renderQuick() {
   if (kind === 'sensor') {
     const s = sensors[id], profile = L.alertProfile(Date.now() - s.updated < L.STALE_MS ? s.distance : NaN, s);
     eyebrow = 'SENSOR'; heading = title(id);
-    rows.push(['Reading', profile.state === 'stale' ? 'No data' : formatDistance(s.distance)],
-      ['Alert', profile.state === 'approaching' ? 'Beeping · ' + Math.round(profile.progress * 100) + '%' : STATE_TEXT[profile.state]],
+    const fusion = freshFusion(s, Date.now());
+    rows.push(['Reading', profile.state === 'stale' ? 'No data' : formatDistance(shownDistance(s, Date.now())) + (fusion && Number.isFinite(fusion.difference) ? ' (average)' : '')]);
+    if (fusion) rows.push(['Ultrasonic', sourceText(fusion.ultrasonic)], ['Laser (ToF)', sourceText(fusion.tof)]);
+    rows.push(['Alert', profile.state === 'approaching' ? 'Beeping · ' + Math.round(profile.progress * 100) + '%' : STATE_TEXT[profile.state]],
       ['Max range', formatDistance(s.maxRange, 1)], ['Full tone at', formatDistance(s.fullTone, 1)],
       ['Camera', CAMERA_TEXT[cameras[id].kind] || cameras[id].kind]);
-    note = sharedRanges ? 'All sides currently share the same distances.' : 'This side has its own distances.';
+    note = (fusion?.mismatch ? `⚠ The sensors disagree by more than ${formatDistance(fusion.threshold, 1)}. Alerts use the closer reading. ` : '')
+      + (sharedRanges ? 'All sides currently share the same distances.' : 'This side has its own distances.');
     target = sharedRanges ? 'settings-proximity' : 'sensor-' + id; label = 'Adjust distances';
     extra = { label: 'Camera setup ↗', run: () => openDevices(id) };
   } else if (kind === 'map') {

@@ -6,7 +6,24 @@ import threading
 import unittest
 from pathlib import Path
 from http.server import ThreadingHTTPServer
-from pi_bridge import StreamState, connection_key, make_handler, measurement, parse_args, validate_pose
+import time
+from pi_bridge import StreamState, connection_key, distance_label, fuse, make_handler, measurement, parse_args, tof_reading, validate_pose
+from tof_sensor import TimeOfFlight
+
+FOOT = 0.3048
+
+
+class FakeLaser:
+    """Stands in for the vl53l4cx driver: a new sample whenever asked."""
+    def __init__(self, centimeters, status=0):
+        self.centimeters, self.range_status, self.ranging = centimeters, status, False
+    def start_ranging(self): self.ranging = True
+    def stop_ranging(self): self.ranging = False
+    @property
+    def data_ready(self): return self.ranging
+    @property
+    def distance(self): return self.centimeters
+    def clear_interrupt(self): pass
 
 KEY = "fixture-key-for-loopback-tests-only"
 ORIGIN = "http://127.0.0.1:4318"
@@ -21,6 +38,80 @@ class BridgeTests(unittest.TestCase):
         self.assertIsNone(measurement("boom", 400, 4)["distance_m"])
         for invalid in (float("nan"), float("inf"), -1, "125", True, None):
             self.assertEqual(measurement("boom", invalid, 4)["range_status"], "invalid")
+
+    def test_laser_reading_limits(self):
+        self.assertEqual(tof_reading(150, 4.0), {"distance_m": 1.5, "range_status": "valid", "max_m": 4.0})
+        self.assertEqual(tof_reading(0, 4.0)["range_status"], "at_limit")      # no reliable target
+        self.assertEqual(tof_reading(400, 4.0)["range_status"], "at_limit")    # at the configured limit
+        for invalid in (None, float("nan"), -5, "150", True):
+            self.assertEqual(tof_reading(invalid, 4.0)["range_status"], "invalid")
+
+    def test_agreeing_sensors_show_and_alert_on_the_average(self):
+        packet = fuse(measurement("boom", 125, 4), tof_reading(121, 4.0), FOOT)
+        self.assertAlmostEqual(packet["average_m"], 1.23)
+        self.assertAlmostEqual(packet["distance_m"], 1.23)
+        self.assertFalse(packet["mismatch"])
+        self.assertEqual(packet["sources"]["ultrasonic"]["distance_m"], 1.25)
+        self.assertEqual(packet["sources"]["tof"]["distance_m"], 1.21)
+        self.assertEqual(packet["source"], "ultrasonic+tof")
+
+    def test_disagreeing_sensors_warn_and_alert_on_the_closer_reading(self):
+        packet = fuse(measurement("boom", 200, 4), tof_reading(60, 4.0), FOOT)
+        self.assertTrue(packet["mismatch"])
+        self.assertAlmostEqual(packet["average_m"], 1.3)
+        self.assertAlmostEqual(packet["difference_m"], 1.4)
+        self.assertAlmostEqual(packet["distance_m"], 0.6)  # never hide the nearer obstacle
+        self.assertEqual(packet["range_status"], "valid")
+
+    def test_one_sensor_out_of_range(self):
+        # Obstacle beyond the laser's reach: ultrasonic alone, no warning.
+        far = fuse(measurement("boom", 390, 5), tof_reading(0, 4.0), FOOT)
+        self.assertAlmostEqual(far["average_m"], 3.9)
+        self.assertFalse(far["mismatch"])
+        # Laser sees 1 m but the ultrasonic hears nothing within its 4 m: warn.
+        missed = fuse(measurement("boom", 400, 4), tof_reading(100, 4.0), FOOT)
+        self.assertAlmostEqual(missed["distance_m"], 1.0)
+        self.assertTrue(missed["mismatch"])
+        # Laser unplugged: ultrasonic alone, no warning.
+        unplugged = fuse(measurement("boom", 150, 4), tof_reading(None, 4.0), FOOT)
+        self.assertAlmostEqual(unplugged["distance_m"], 1.5)
+        self.assertFalse(unplugged["mismatch"])
+        self.assertEqual(unplugged["sources"]["tof"]["range_status"], "invalid")
+        # Neither sees anything: no exact distance is invented.
+        empty = fuse(measurement("boom", 400, 4), tof_reading(0, 4.0), FOOT)
+        self.assertIsNone(empty["distance_m"])
+        self.assertEqual(empty["range_status"], "at_limit")
+
+    def test_video_label_shows_both_sensors(self):
+        label = distance_label(fuse(measurement("boom", 125, 4), tof_reading(121, 4.0), FOOT))
+        self.assertIn("Avg 4.04 ft", label)
+        self.assertIn("US 4.10 ft", label)
+        self.assertIn("Laser 3.97 ft", label)
+        self.assertIn("Laser out of range", distance_label(fuse(measurement("boom", 300, 4), tof_reading(0, 4.0), FOOT)))
+
+    def test_laser_reader_with_a_fake_sensor(self):
+        laser = FakeLaser(87.5)
+        tof = TimeOfFlight(driver=laser)
+        try:
+            for _ in range(100):
+                if tof.distance_cm() is not None:
+                    break
+                time.sleep(0.01)
+            self.assertEqual(tof.distance_cm(), 87.5)
+            laser.range_status = 4  # weak or invalid signal counts as no target
+            time.sleep(0.05)
+            self.assertEqual(tof.distance_cm(), 0.0)
+        finally:
+            tof.close()
+        self.assertFalse(laser.ranging)
+
+    def test_laser_options(self):
+        args = parse_args(["--tof"])
+        self.assertTrue(args.tof)
+        self.assertEqual(args.tof_max_distance, 4.0)
+        self.assertEqual(args.mismatch_ft, 1.0)
+        with self.assertRaises(SystemExit):
+            parse_args(["--tof", "--light-pin", "3"])  # BCM 3 is the laser's I2C clock
 
     def test_pose_validation_and_local_only_default(self):
         self.assertEqual(parse_args([]).host, "127.0.0.1")

@@ -16,3 +16,6 @@ __pycache__/
 hardware/calibration.json
 hardware/pose.json
 hardware/bridge-token.txt
+
+# Community VL53L4CX driver, downloaded on the Pi (see docs/pi-setup.md).
+hardware/vl53l4cx.py

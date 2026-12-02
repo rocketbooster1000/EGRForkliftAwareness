@@ -34,15 +34,28 @@ function attachPiVideo(bridge) {
   const id = bridge.sensor;
   stopCamera(id, true);
   const cam = cameras[id], card = $('camera-' + id), token = cam.token;
-  const image = document.createElement('img'); image.alt = title(id) + ' Pi camera with person boxes and ultrasonic target';
+  const image = document.createElement('img'); image.alt = title(id) + ' Pi camera with person boxes and distance readings';
   image.referrerPolicy = 'no-referrer';
   const url = new URL('/video.mjpg', bridge.base); url.searchParams.set('key', bridge.key);
   cam.kind = 'connecting'; cam.piBase = bridge.base;
   card.querySelector('.cam-status').textContent = 'CONNECTING PI VIDEO';
-  card.querySelector('.cam-note').textContent = 'Camera + calibrated ultrasonic sensor';
+  card.querySelector('.cam-note').textContent = 'Camera + distance sensors';
   image.onload = () => { if (cam.token !== token || bridge.stopped) return; bridge.videoLoaded = true; cam.kind = 'live'; card.classList.remove('stale-video'); card.querySelector('.cam-status').textContent = 'PI CAMERA'; updateCameraCount(); };
   image.onerror = () => { if (cam.token !== token || bridge.stopped) return; bridge.videoLoaded = false; bridge.retryVideoAt = performance.now() + 3000; cam.kind = 'error'; card.querySelector('.cam-status').textContent = 'VIDEO UNAVAILABLE'; updateCameraCount(); };
   card.querySelector('canvas').replaceWith(image); image.src = url.href; bridge.videoAttached = true;
+}
+// A Pi with the laser (ToF) sensor also sends each sensor's reading and their average.
+function parseFusion(data) {
+  if (data.sources === undefined) return null;
+  const fail = () => { throw new Error('Pi returned an invalid sensor breakdown.'); };
+  const meters = value => value === null || value === undefined ? NaN : (Number.isFinite(value) && value >= 0 && value <= 100 ? value : fail());
+  const source = value => {
+    if (!value || typeof value !== 'object' || !['valid', 'at_limit', 'invalid'].includes(value.range_status) || !Number.isFinite(value.max_m) || value.max_m <= 0 || value.max_m > 100) fail();
+    return { distance: meters(value.distance_m), status: value.range_status, max: value.max_m };
+  };
+  if (!data.sources || typeof data.sources !== 'object') fail();
+  return { ultrasonic: source(data.sources.ultrasonic), tof: source(data.sources.tof), average: meters(data.average_m), difference: meters(data.difference_m),
+    mismatch: data.mismatch === true, threshold: Number.isFinite(data.mismatch_threshold_m) && data.mismatch_threshold_m > 0 ? data.mismatch_threshold_m : L.feetToMeters(1) };
 }
 async function pollPi(bridge) {
   if (bridge.stopped) return;
@@ -67,6 +80,7 @@ async function pollPi(bridge) {
     }
     const reading = data.range_status === 'valid' ? L.parseMeasurement({ sensor: data.sensor, distance_m: data.distance_m, ...(data.pose ? { pose: data.pose } : {}) }) : null;
     if (data.range_status === 'valid' && !reading) throw new Error('Pi distance or sensor pose is invalid.');
+    const fusion = parseFusion(data);
     if (!bridge.sensor) {
       detachPiSensor(data.sensor); bridge.sensor = data.sensor;
     }
@@ -75,11 +89,11 @@ async function pollPi(bridge) {
     s.distance = reading ? reading.distance_m : NaN; s.updated = reading ? Date.now() - age : 0;
     s.points = null; s.pose = reading?.pose || null;
     s.hardware = { updated: Date.now() - age, maxRange: data.sensor_max_m, rangeStatus: data.range_status,
-      people: Array.isArray(data.detections?.people) ? Math.min(data.detections.people.length, 500) : null, newObject: data.detections?.new_object === true };
+      people: Array.isArray(data.detections?.people) ? Math.min(data.detections.people.length, 500) : null, newObject: data.detections?.new_object === true, fusion };
     const card = $('camera-' + bridge.sensor); card.classList.remove('stale-video');
     if (!bridge.videoAttached || (bridge.retryVideoAt && performance.now() >= bridge.retryVideoAt)) { bridge.retryVideoAt = null; attachPiVideo(bridge); }
     else if (bridge.videoLoaded) { cameras[bridge.sensor].kind = 'live'; card.querySelector('.cam-status').textContent = 'PI CAMERA'; }
-    piMessage('Connected: ' + [...piSources.values()].filter(b => b.sensor).map(b => title(b.sensor)).join(', ') + '. Video and ultrasonic data are live.');
+    piMessage('Connected: ' + [...piSources.values()].filter(b => b.sensor).map(b => title(b.sensor)).join(', ') + '. Video and distance data are live.');
     renderSensors(); updateCameraCount();
   } catch (error) {
     if (!bridge.stopped) piUnavailable(bridge, error.name === 'AbortError' ? 'Pi did not respond. Retrying…' : error.message + ' Retrying…');

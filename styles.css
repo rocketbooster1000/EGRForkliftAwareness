@@ -275,3 +275,18 @@ dialog { background: #141f26; border-color: #41545d; border-radius: 18px; box-sh
   .light-enable input[type=checkbox]::after { width: 18px; height: 18px; }
   .light-enable input[type=checkbox]:checked::after { left: 19px; }
 }
+
+/* Two-sensor readings: hover or keyboard focus shows each sensor; a warning marks disagreement. */
+.map-readout, .reading-wrap { position: relative; }
+.reading-wrap { display: inline-flex; border-radius: 6px; }
+.readout-tip { display: none; position: absolute; z-index: 20; bottom: calc(100% + 8px); left: 0; width: max-content; max-width: min(260px, 80vw); padding: 10px 12px; border-radius: 10px; background: #0b1218f5; border: 1px solid #3b4a54; box-shadow: 0 10px 30px #0008; color: #dfe8ec; font-size: 11px; font-weight: 400; line-height: 1.55; letter-spacing: 0; text-align: left; white-space: pre-line; pointer-events: none; }
+.map-readout:nth-child(n+2) .readout-tip { left: auto; right: 0; }
+.reading-wrap .readout-tip { left: auto; right: 0; bottom: auto; top: calc(100% + 6px); }
+.map-readout:hover .readout-tip:not(:empty), .map-readout:focus-visible .readout-tip:not(:empty),
+.reading-wrap:hover .readout-tip:not(:empty), .reading-wrap:focus-visible .readout-tip:not(:empty) { display: block; }
+.readout-warn { font-style: normal; font-size: 10px; font-weight: 600; color: var(--yellow); margin-top: 4px; }
+.map-readout.mismatch { border-color: #f1c67b80; background: #f1c67b0d; }
+@media (max-width: 560px) {
+  .map-readout:nth-child(odd) .readout-tip { left: 0; right: auto; }
+  .map-readout:nth-child(even) .readout-tip { left: auto; right: 0; }
+}

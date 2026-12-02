@@ -199,7 +199,7 @@ async function waitForServer() {
   bridge.close(); await page.waitForFunction(() => document.getElementById('sensor-boom').classList.contains('stale'));
   // Exercise the authenticated Pi connector over real local HTTP, with simulated hardware samples.
   const fixtureKey = 'fixture-key-for-browser-tests-only';
-  let piSequence = 0, piFrozen = false, piRange = 'valid';
+  let piSequence = 0, piFrozen = false, piRange = 'valid', piFusion = null;
   piFixture = http.createServer((request, response) => {
     const origin = request.headers.origin;
     const headers = { 'Cache-Control': 'no-store' };
@@ -213,7 +213,7 @@ async function waitForServer() {
     }
     if (!piFrozen) piSequence++;
     response.writeHead(200, { ...headers, 'Content-Type': 'application/json' });
-    response.end(JSON.stringify({ ready: true, sequence: piSequence, age_ms: 0, sensor: 'boom', distance_m: piRange === 'valid' ? 1.25 : null, range_status: piRange, sensor_max_m: 4, pose: { x_m: .45, y_m: 3.1, yaw_deg: 0 }, detections: { people: [[0,0,20,40], [20,0,20,40]], new_object: true }, camera: { width: 640, height: 480 } }));
+    response.end(JSON.stringify({ ready: true, sequence: piSequence, age_ms: 0, sensor: 'boom', distance_m: piRange === 'valid' ? 1.25 : null, range_status: piRange, sensor_max_m: 4, pose: { x_m: .45, y_m: 3.1, yaw_deg: 0 }, detections: { people: [[0,0,20,40], [20,0,20,40]], new_object: true }, camera: { width: 640, height: 480 }, ...(piFusion || {}) }));
   });
   await new Promise(resolve => piFixture.listen(0, '127.0.0.1', resolve));
   const piBase = 'http://127.0.0.1:' + piFixture.address().port;
@@ -240,6 +240,34 @@ async function waitForServer() {
   assert.equal(await page.evaluate(() => audio.profile), null);
   piFrozen = false;
   await page.waitForFunction(() => document.getElementById('map-boom').querySelector('strong').textContent === '4.10 ft');
+  // Ultrasonic + laser: the average is shown, hovering shows each sensor, and a disagreement warns.
+  const both = (ultrasonic, tof, extra) => ({ source: 'ultrasonic+tof', mismatch_threshold_m: 0.3048, ...extra,
+    sources: { ultrasonic: { distance_m: ultrasonic, range_status: 'valid', max_m: 4 }, tof: { distance_m: tof, range_status: 'valid', max_m: 4 } } });
+  piFusion = both(1.25, 1.21, { distance_m: 1.23, average_m: 1.23, difference_m: 0.04, mismatch: false });
+  await tab('dashboard');
+  await page.waitForFunction(() => document.getElementById('map-boom').querySelector('strong').textContent === '4.04 ft');
+  assert.equal(await page.locator('#mapTip-boom').isVisible(), false);
+  await page.locator('#map-boom').hover();
+  assert.equal(await page.locator('#mapTip-boom').isVisible(), true);
+  const agreeTip = await page.locator('#mapTip-boom').innerText();
+  assert.match(agreeTip, /Ultrasonic: 4\.10 ft/); assert.match(agreeTip, /Laser \(ToF\): 3\.97 ft/); assert.match(agreeTip, /average of both/);
+  assert.equal(await page.locator('#mapWarn-boom').isVisible(), false);
+  piFusion = both(2.0, 0.6, { distance_m: 0.6, average_m: 1.3, difference_m: 1.4, mismatch: true });
+  await page.waitForFunction(() => !document.getElementById('mapWarn-boom').hidden);
+  assert.equal(await page.locator('#map-boom strong').innerText(), '4.27 ft');
+  assert.match(await page.locator('#mapTip-boom').innerText(), /disagree by more than 1\.0 ft/);
+  assert.ok(Math.abs(await page.evaluate(() => sensors.boom.distance) - 0.6) < 1e-9); // alerts use the closer reading
+  assert.match(await page.locator('#status-boom').textContent(), /SENSORS DISAGREE/);
+  assert.match(await page.locator('#log').innerText(), /Boom arm: sensors disagree \(ultrasonic 6\.56 ft, laser 1\.97 ft\)/);
+  // Touch screens have no hover: tapping the reading opens a popup with both sensors.
+  await page.locator('#map-boom').click();
+  assert.match(await page.locator('#quickDetails').innerText(), /Laser \(ToF\)\s+1\.97 ft/);
+  assert.match(await page.locator('#quickNote').innerText(), /disagree/);
+  await page.getByRole('button', { name: 'Close settings summary' }).click();
+  piFusion = null;
+  await page.waitForFunction(() => document.getElementById('map-boom').querySelector('strong').textContent === '4.10 ft');
+  await page.waitForFunction(() => document.getElementById('mapWarn-boom').hidden);
+  await tab('settings');
   await page.locator('#audio').click(); await page.locator('#settingsButton').click(); await page.locator('#disconnectPi').click();
   assert.equal(await page.locator('#cameraCount').innerText(), '0 connected');
   assert.equal(await page.locator('#mapPoints circle').count(), 0);

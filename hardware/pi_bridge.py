@@ -56,6 +56,68 @@ def measurement(sensor, distance_cm, max_distance_m, scale=1.0, pose=None):
     return packet
 
 
+def tof_reading(distance_cm, max_distance_m):
+    """One laser time-of-flight sample in centimeters (None when the sensor gave nothing).
+
+    Zero or a value at the configured limit means no target inside the laser's range.
+    """
+    valid = (not isinstance(distance_cm, bool) and isinstance(distance_cm, (int, float))
+             and math.isfinite(distance_cm) and distance_cm >= 0)
+    if not valid:
+        return {"distance_m": None, "range_status": "invalid", "max_m": max_distance_m}
+    meters = distance_cm / 100.0
+    if meters <= 0 or meters >= max_distance_m * 0.999:
+        return {"distance_m": None, "range_status": "at_limit", "max_m": max_distance_m}
+    return {"distance_m": meters, "range_status": "valid", "max_m": max_distance_m}
+
+
+def fuse(packet, tof, mismatch_m):
+    """Combine the ultrasonic packet with a laser (ToF) reading.
+
+    The website shows average_m. distance_m, which drives alerts and the Pi's
+    light, is the average while the sensors agree and the closer reading when
+    they differ by more than mismatch_m, so a disagreement never hides an obstacle.
+    """
+    ultrasonic = {"distance_m": packet["distance_m"], "range_status": packet["range_status"],
+                  "max_m": packet["sensor_max_m"]}
+    sources = {"ultrasonic": ultrasonic, "tof": dict(tof)}
+    valid = [name for name, source in sources.items() if source["range_status"] == "valid"]
+    fused = {**packet, "source": "ultrasonic+tof", "sources": sources, "mismatch_threshold_m": mismatch_m,
+             "sensor_max_m": max(ultrasonic["max_m"], tof["max_m"]),
+             "average_m": None, "difference_m": None, "mismatch": False}
+    if len(valid) == 2:
+        a, b = ultrasonic["distance_m"], tof["distance_m"]
+        average, difference = (a + b) / 2, abs(a - b)
+        mismatch = difference > mismatch_m
+        fused.update(average_m=average, difference_m=difference, mismatch=mismatch,
+                     distance_m=min(a, b) if mismatch else average, range_status="valid")
+    elif len(valid) == 1:
+        seen = sources[valid[0]]
+        other = sources["tof" if valid[0] == "ultrasonic" else "ultrasonic"]
+        # The other sensor saw nothing although the obstacle is well inside its range.
+        mismatch = other["range_status"] == "at_limit" and seen["distance_m"] < other["max_m"] - mismatch_m
+        fused.update(average_m=seen["distance_m"], mismatch=mismatch, distance_m=seen["distance_m"], range_status="valid")
+    else:
+        statuses = {source["range_status"] for source in sources.values()}
+        fused.update(distance_m=None, range_status="at_limit" if "at_limit" in statuses else "invalid")
+    return fused
+
+
+def distance_label(packet):
+    """Text drawn on the Pi video, in feet."""
+    def feet(meters):
+        return f"{meters / 0.3048:.2f} ft"
+    if "sources" not in packet:
+        return ("Ultrasonic: " + feet(packet["distance_m"])) if packet["distance_m"] is not None else "Ultrasonic: at limit / unavailable"
+    parts = []
+    for name, label in (("ultrasonic", "US"), ("tof", "Laser")):
+        source = packet["sources"][name]
+        parts.append(label + " " + (feet(source["distance_m"]) if source["distance_m"] is not None
+                                    else "out of range" if source["range_status"] == "at_limit" else "n/a"))
+    average = ("Avg " + feet(packet["average_m"])) if packet["average_m"] is not None else "No target"
+    return average + " (" + " | ".join(parts) + ")"
+
+
 class StreamState:
     def __init__(self):
         self.condition = threading.Condition()
@@ -103,13 +165,17 @@ class CaptureWorker(threading.Thread):
         return validate_pose(dict(zip(("x_m", "y_m", "yaw_deg"), self.args.pose))) if self.args.pose else None
 
     def run(self):
-        camera = sensor = dc = None
+        camera = sensor = dc = tof = None
         try:
             import cv2
             from depth_camera import Camera, DepthCamera, Ultrasonic
             camera = Camera(size=(640, 480))
             sensor = Ultrasonic(trigger=self.args.trigger, echo=self.args.echo, max_distance=self.args.max_distance)
             dc = DepthCamera(camera=camera, sensor=sensor, cal_file=self.args.cal_file)
+            if self.args.tof:
+                from tof_sensor import TimeOfFlight
+                tof = TimeOfFlight(max_distance=self.args.tof_max_distance)
+            mismatch_m = self.args.mismatch_ft * 0.3048
             scale = dc.cal.get("scale", 1.0)
             if isinstance(scale, bool) or not isinstance(scale, (int, float)) or not math.isfinite(scale) or scale <= 0:
                 raise ValueError("Calibration scale must be a positive finite number")
@@ -118,6 +184,8 @@ class CaptureWorker(threading.Thread):
                 started = time.monotonic()
                 frame, distance_cm = dc.frame(), dc.get_distance()
                 packet = measurement(self.args.sensor, distance_cm, self.args.max_distance, scale, self.pose())
+                if tof is not None:
+                    packet = fuse(packet, tof_reading(tof.distance_cm(), self.args.tof_max_distance), mismatch_m)
                 if dc.new_object(frame=frame):
                     new_until = time.monotonic() + 1.0
                 if not self.args.no_people and n % self.args.people_every == 0:
@@ -135,9 +203,9 @@ class CaptureWorker(threading.Thread):
                     cv2.rectangle(image, (x, y), (x + width, y + height), (255, 255, 0), 2)
                     cv2.putText(image, "person", (x, max(15, y - 5)), cv2.FONT_HERSHEY_SIMPLEX, .5, (255, 255, 0), 1)
                 cv2.drawMarker(image, (target["x"], target["y"]), (120, 240, 170), cv2.MARKER_CROSS, 30, 2)
-                label = (f"Ultrasonic: {packet['distance_m'] / 0.3048:.2f} ft" if packet["distance_m"] is not None
-                         else "Ultrasonic: at limit / unavailable")
-                cv2.putText(image, label, (12, image.shape[0] - 18), cv2.FONT_HERSHEY_SIMPLEX, .6, (120, 240, 170), 2)
+                cv2.putText(image, distance_label(packet), (12, image.shape[0] - 18), cv2.FONT_HERSHEY_SIMPLEX, .6, (120, 240, 170), 2)
+                if packet.get("mismatch"):
+                    cv2.putText(image, "SENSORS DISAGREE", (12, image.shape[0] - 44), cv2.FONT_HERSHEY_SIMPLEX, .65, (40, 160, 255), 2)
                 if packet["detections"]["new_object"]:
                     cv2.putText(image, "NEW OBJECT", (12, 30), cv2.FONT_HERSHEY_SIMPLEX, .7, (0, 230, 255), 2)
                 ok, encoded = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 80])
@@ -150,6 +218,8 @@ class CaptureWorker(threading.Thread):
             logging.exception("Camera capture stopped")
             self.state.fail(error)
         finally:
+            if tof is not None:
+                tof.close()
             if dc is not None:
                 dc.close()
             else:
@@ -312,6 +382,9 @@ def parse_args(argv=None):
     parser.add_argument("--light-pin", type=int, help="Optional BCM GPIO for a driver LED; disabled until enabled in the UI")
     parser.add_argument("--echo", type=int, default=18, help="BCM echo pin")
     parser.add_argument("--max-distance", type=float, default=4.0, help="Configured ultrasonic maximum in meters")
+    parser.add_argument("--tof", action="store_true", help="Also read a VL53L4CX laser (ToF) sensor on I2C and average it with the ultrasonic")
+    parser.add_argument("--tof-max-distance", type=float, default=4.0, help="Laser readings at or beyond this many meters count as out of range")
+    parser.add_argument("--mismatch-ft", type=float, default=1.0, help="Warn when the two sensors differ by more than this many feet")
     parser.add_argument("--fps", type=float, default=10)
     parser.add_argument("--people-every", type=int, default=5)
     parser.add_argument("--no-people", action="store_true")
@@ -325,8 +398,13 @@ def parse_args(argv=None):
     if not (1 <= args.port <= 65535 and math.isfinite(args.fps) and 0 < args.fps <= 30 and args.people_every >= 1
             and math.isfinite(args.max_distance) and 0 < args.max_distance <= 100):
         parser.error("Invalid port, FPS, detection interval, or maximum distance")
-    if args.light_pin is not None and (args.light_pin not in range(2, 28) or args.light_pin in (args.trigger, args.echo)):
-        parser.error("Light pin must be an unused BCM GPIO between 2 and 27")
+    if not (math.isfinite(args.tof_max_distance) and 0 < args.tof_max_distance <= 10
+            and math.isfinite(args.mismatch_ft) and 0.1 <= args.mismatch_ft <= 15):
+        parser.error("Laser maximum must be 0–10 m and the mismatch warning 0.1–15 ft")
+    # With the laser sensor, BCM 2 and 3 are its I2C data and clock lines.
+    used = (args.trigger, args.echo) + ((2, 3) if args.tof else ())
+    if args.light_pin is not None and (args.light_pin not in range(2, 28) or args.light_pin in used):
+        parser.error("Light pin must be an unused BCM GPIO between 2 and 27" + (" (not 2 or 3, which the laser uses)" if args.tof else ""))
     if args.pose:
         try:
             validate_pose(dict(zip(("x_m", "y_m", "yaw_deg"), args.pose)))

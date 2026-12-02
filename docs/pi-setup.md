@@ -67,9 +67,43 @@ Your `Ultrasonic` class defaults to a configured maximum of 4 m, approximately 1
 
 The bridge uses one capture worker; every client reads that worker's latest data. The website polls about four times per second, requires a new sequence number to refresh a reading, and expires data after three seconds. Transport failure invalidates that Pi's distance immediately; video is labeled unavailable. Repeated copies of an old reading cannot keep the alert or map current.
 
+## Laser (ToF) sensor alongside the ultrasonic
+
+A VL53L4CX laser time-of-flight sensor can run next to the ultrasonic, pointing the same way. The website then shows the **average** of the two. Hover over a reading (or tap it on a phone) to see each sensor's number. If they differ by more than 1 ft, the reading shows **⚠ Sensors disagree**, the activity log records it, and alerts, beeps, the warning light, and the wristband use the **closer** reading so a disagreement never hides an obstacle. When an obstacle is beyond the laser's range, the ultrasonic is used alone with no warning.
+
+**Wiring** (I2C, with the Pi shut down):
+
+| VL53L4CX pin | Pi pin |
+|---|---|
+| VIN | 3.3 V (pin 1) |
+| GND | Ground (pin 6) |
+| SDA | BCM 2 / SDA (pin 3) |
+| SCL | BCM 3 / SCL (pin 5) |
+
+Turn on I2C once with `sudo raspi-config nonint do_i2c 0`, reboot, then check that the sensor appears at address `29`:
+
+```sh
+sudo apt install -y i2c-tools && i2cdetect -y 1
+```
+
+**Install the driver.** The bridge uses pdaderko's community driver (MIT license), which runs the sensor in long-distance mode and reaches roughly 3.6–4 m. Run these from the project folder:
+
+```sh
+pip3 install --break-system-packages adafruit-blinka adafruit-circuitpython-busdevice
+curl -L -o hardware/vl53l4cx.py https://raw.githubusercontent.com/pdaderko/CircuitPython_VL53L4CX/main/lib/vl53l4cx.py
+```
+
+**Start the bridge with `--tof`:**
+
+```sh
+python3 hardware/pi_bridge.py --host 0.0.0.0 --sensor boom --tof --allow-origin http://awarely.localhost:4317 --allow-origin http://localhost:4317 --allow-origin http://127.0.0.1:4317
+```
+
+Options: `--tof-max-distance 4.0` sets the laser's range in meters (readings at or beyond it count as out of range); `--mismatch-ft 1.0` sets when the warning appears. With `--tof`, the warning light cannot use BCM 2 or 3. The VL53L4CX itself is rated to about 6 m under ideal conditions; reaching that needs ST's official C driver, which this bridge does not use yet.
+
 ## Endpoints
 
-- `GET /api/reading`: latest distance, capture sequence/age, camera dimensions, detections, calibration target, configured limit, and optional pose. Send `Authorization: Bearer <connection-key>`.
+- `GET /api/reading`: latest distance, capture sequence/age, camera dimensions, detections, calibration target, configured limit, and optional pose. With `--tof` it also includes `sources` (each sensor's reading), `average_m`, `difference_m`, and `mismatch`; `distance_m` is then the alert distance. Send `Authorization: Bearer <connection-key>`.
 - `GET /video.mjpg?key=<connection-key>`: annotated MJPEG camera stream.
 - `GET /health`: capture health, requiring the same bearer key; returns 503 if capture is absent or stale.
 - `GET /`: dashboard files only. No camera or calibration files are exposed as static files.
