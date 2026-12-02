@@ -68,7 +68,7 @@ async function attachBuzz(device) {
 async function connectBuzz() {
   const bluetooth = navigator.bluetooth;
   if (!bluetooth) {
-    $('buzzMessage').textContent = 'This browser cannot open Bluetooth. Use Chrome or Edge at http://localhost:4317.';
+    $('buzzMessage').textContent = 'This browser cannot use Bluetooth. Open the dashboard in Chrome or Edge.';
     return;
   }
   try {
@@ -111,7 +111,7 @@ function renderBuzz() {
   const label = pulsing ? 'Driver buzz pulsing' : 'Driver buzz off';
   ['buzzMark', 'buzzMarkPreview', 'buzzMarkDemo'].forEach(id => { $(id).classList.toggle('on', !!pulsing); $(id).setAttribute('aria-label', label); });
   ['buzzStatus', 'buzzStatusPreview', 'buzzStatusDemo'].forEach(id => { if ($(id).textContent !== status) $(id).textContent = status; });
-  const summary = 'Most urgent sensor · this browser writes one pulse when it is due';
+  const summary = 'Follows the most urgent side · pulses speed up as obstacles get closer';
   if ($('buzzSummary').textContent !== summary) $('buzzSummary').textContent = summary;
 }
 $('connectBuzz').onclick = () => connectBuzz();

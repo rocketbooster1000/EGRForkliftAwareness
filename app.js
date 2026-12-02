@@ -104,7 +104,7 @@ function renderSensors() {
     if (profile.active && (!winner || profile.progress > winner.progress)) winner = { ...profile, sensor: id };
   });
   audio.setProfile(soundOn ? winner : null);
-  const soundText = winner ? `${title(winner.sensor)} · ${Math.round(winner.frequencyHz)} Hz · ${winner.continuous ? 'sustained tone' : (1 / winner.periodSeconds).toFixed(1) + ' beeps / sec'}${soundOn ? '' : ' · muted'}` : 'No fresh readings inside an alert range.';
+  const soundText = winner ? `${title(winner.sensor)} · ${Math.round(winner.frequencyHz)} Hz · ${winner.continuous ? 'sustained tone' : (1 / winner.periodSeconds).toFixed(1) + ' beeps / sec'}${soundOn ? '' : ' · muted'}` : ids.some(id => sensors[id].status !== 'stale') ? 'Quiet · no obstacle within max range.' : 'No fresh sensor readings.';
   ['audioSummary', 'audioSummaryDemo'].forEach(target => { if ($(target).textContent !== soundText) $(target).textContent = soundText; });
   renderMap(now);
   drawDemos();
@@ -381,10 +381,10 @@ function renderQuick() {
     target = 'settings-light'; label = 'Adjust warning light';
   } else {
     eyebrow = 'DRIVER BUZZ'; heading = 'Driver buzz';
-    rows.push(['Link', buzzConnected() ? 'This browser' : 'Not connected'],
+    rows.push(['Wristband', buzzConnected() ? 'Connected' : 'Not connected'],
       ['Follows', 'Most urgent sensor'],
       ['Buzz setting', $('buzzEnabled').checked ? 'Enabled' : 'Disabled'], ['Status', $('buzzStatus').textContent]);
-    note = 'This browser writes a pulse only while an obstacle is inside max range.';
+    note = 'The wristband pulses only while an obstacle is inside max range.';
     target = 'settings-buzz'; label = 'Adjust driver buzz';
   }
   const signature = JSON.stringify([eyebrow, heading, note, label, rows]);
