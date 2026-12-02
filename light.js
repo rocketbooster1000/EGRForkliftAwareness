@@ -19,7 +19,7 @@ function lightPrefsChanged() {
   lightRevision++;
   demoLightTestUntil = 0;
   try { localStorage.setItem('surround-driver-light', JSON.stringify({ sensor: $('lightSensor').value, feet: Number($('lightDistance').value), manual: $('lightManual').checked })); } catch {}
-  $('lightMessage').textContent = mode === 'demo' ? 'Demo preview only. No hardware commands are sent.' : 'Changes are not applied. Choose Apply to Pi.';
+  $('lightMessage').textContent = mode === 'demo' ? 'No Pi connected. The light shows on screen only.' : 'Changes are not applied. Choose Apply to Pi.';
   renderDriverLight();
 }
 async function lightRequest(bridge, path, value) {
@@ -63,7 +63,7 @@ function renderDriverLight() {
   $('lightLinkedSummary').hidden = $('lightManual').checked;
   $('lightLinkedSummary').textContent = 'Synced to ' + title($('lightSensor').value) + ' Full tone at · ' + feet.toFixed(1) + ' ft. Apply to Pi to update the physical light.';
   $('lightDistanceValue').textContent = feet.toFixed(1) + ' ft';
-  $('lightMode').textContent = demo ? 'DEMO' : 'PHYSICAL LED';
+  $('lightMode').textContent = demo ? 'NOT CONNECTED' : 'PHYSICAL LED';
   $('applyLight').disabled = demo || !bridge || lightBusy;
   $('testLight').disabled = !demo && (!bridge || lightBusy);
   let active = false, lit = false, status;
@@ -71,7 +71,7 @@ function renderDriverLight() {
     const sensor = sensors[$('lightSensor').value];
     active = Date.now() < demoLightTestUntil || ($('lightEnabled').checked && Number.isFinite(sensor.distance) && sensor.distance <= L.feetToMeters(feet));
     lit = active && Date.now() % 500 < 250;
-    status = active ? 'DEMO · Flashing warning' : $('lightEnabled').checked ? 'DEMO · Outside selected distance' : 'DEMO · Light disabled';
+    status = active ? 'Flashing warning' : $('lightEnabled').checked ? 'Outside selected distance' : 'Light disabled';
   } else if (!bridge) status = 'No Pi connected for this sensor.';
   else if (lightReportedBase !== bridge.base || Date.now() - lightReportedAt >= 3000) status = 'Physical light status unavailable.';
   else if (!lightReported.available) status = 'No LED configured on this Pi. Start with --light-pin 23.';
@@ -81,7 +81,7 @@ function renderDriverLight() {
     status += ' · Pi threshold ' + formatDistance(lightReported.threshold_m, 1);
   }
   // The dashboard card, Settings preview, and Demo tab show the same light state.
-  const ledLabel = demo ? 'Simulated warning light ' + (active ? 'flashing' : 'off') : 'Pi reports warning light ' + (active ? 'flashing' : 'off or unavailable');
+  const ledLabel = demo ? 'On-screen warning light ' + (active ? 'flashing' : 'off') : 'Pi reports warning light ' + (active ? 'flashing' : 'off or unavailable');
   ['driverLight', 'driverLightPreview', 'driverLightDemo'].forEach(id => { $(id).classList.toggle('lit', !!lit); $(id).setAttribute('aria-label', ledLabel); });
   ['lightStatus', 'lightStatusPreview', 'lightStatusDemo'].forEach(id => { if ($(id).textContent !== status) $(id).textContent = status; });
   const summary = title($('lightSensor').value) + ' sensor · flashes within ' + feet.toFixed(1) + ' ft';

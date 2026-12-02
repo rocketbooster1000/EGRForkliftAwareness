@@ -107,22 +107,26 @@ async function waitForServer() {
   await page.getByRole('button', { name: 'Close device setup' }).click();
   await page.locator('#single').click(); assert.equal(await page.locator('.camera:visible').count(), 1); assert.equal(await page.locator('#camera-boom').isVisible(), true);
   await page.locator('#multi').click(); assert.equal(await page.locator('.camera:visible').count(), 4);
-  // Verify rendered camera size, displayed distance, and metric map agree on every side.
+  // Dashboard cards without a camera show a plain "Connect a camera" placeholder, never a simulated obstacle.
+  for (const id of ['boom', 'rear', 'left', 'right']) assert.equal(await page.locator('#camera-' + id + ' canvas').getAttribute('aria-label'), (id === 'boom' ? 'Boom arm' : id[0].toUpperCase() + id.slice(1)) + ' camera not connected');
+  assert.doesNotMatch(await page.locator('#view-dashboard').innerText(), /demo|simulat|illustrat/i);
+  assert.doesNotMatch(await page.locator('#view-settings').innerText(), /demo|simulat|illustrat/i);
+  // Verify the Demo tab's rendered camera size, displayed distance, and metric map agree on every side.
   await tab('demo');
   for (const id of ['boom', 'rear', 'left', 'right']) {
     await page.locator('#demoSensor').selectOption(id);
     await page.locator('#obstacle').fill('15');
-    const renderedWidth = () => page.evaluate(sensor => {
-      const canvas = document.querySelector('#camera-' + sensor + ' canvas');
+    const renderedWidth = () => page.evaluate(() => {
+      const canvas = document.getElementById('demoView');
       const pixels = canvas.getContext('2d').getImageData(0, 185, canvas.width, 1).data;
       let count = 0;
       for (let i = 0; i < pixels.length; i += 4) if (pixels[i] === 127 && pixels[i + 1] === 140 && pixels[i + 2] === 109) count++;
       return count;
-    }, id);
+    });
     const farWidth = await renderedWidth();
     await page.locator('#obstacle').fill('2');
     assert.ok(await renderedWidth() > farWidth * 4);
-    assert.ok((await page.locator('#camera-' + id + ' canvas').getAttribute('aria-label')).includes('2.00 feet'));
+    assert.ok((await page.locator('#demoView').getAttribute('aria-label')).includes('2.00 feet'));
     assert.equal(await page.locator('#map-' + id + ' strong').innerText(), '2.00 ft');
     const nearestMapReturn = await page.evaluate(sensor => {
       const pose = L.DEMO_POSES[sensor];

@@ -82,12 +82,12 @@ function renderSensors() {
     const fresh = now - s.updated < L.STALE_MS;
     const profile = L.alertProfile(fresh ? s.distance : NaN, s), next = profile.state;
     if (s.status !== next) {
-      log(`${title(id)}: ${{ stale: 'no fresh sensor data', clear: 'outside alert range', approaching: 'distance-scaled beeps', close: 'full tone' }[next]}${mode === 'demo' ? ' (demo)' : ''}.`, next); s.status = next;
+      log(`${title(id)}: ${{ stale: 'no fresh sensor data', clear: 'outside alert range', approaching: 'distance-scaled beeps', close: 'full tone' }[next]}.`, next); s.status = next;
     }
     // Toggle only state classes so the Settings highlight (flash) is not wiped every frame.
     ['stale', 'clear', 'approaching', 'close'].forEach(state => $(`sensor-${id}`).classList.toggle(state, state === next));
     $(`reading-${id}`).innerHTML = next === 'stale' ? '— <small>ft</small>' : `${L.metersToFeet(s.distance).toFixed(2)} <small>ft</small>`;
-    $(`status-${id}`).textContent = (mode === 'demo' ? 'SIMULATED · ' : 'LIVE · ') + ({ clear: 'OUTSIDE ALERT RANGE', approaching: 'INTENSITY ' + Math.round(profile.progress * 100) + '%', close: 'FULL TONE', stale: 'NO FRESH DATA' }[next]);
+    $(`status-${id}`).textContent = (mode === 'demo' ? '' : 'LIVE · ') + ({ clear: 'OUTSIDE ALERT RANGE', approaching: 'INTENSITY ' + Math.round(profile.progress * 100) + '%', close: 'FULL TONE', stale: 'NO FRESH DATA' }[next]);
     const hardware = s.hardware, hardwareFresh = hardware && now - hardware.updated < L.STALE_MS;
     const metadata = $('hardware-' + id); metadata.hidden = !hardware;
     if (hardwareFresh) {
@@ -148,8 +148,8 @@ function renderMap(now) {
     // Only the dashboard map carries source IDs, so lookups by data-sources stay unambiguous.
     target.points.innerHTML = target.main ? points.map((markup, i) => markup.replace('<circle ', `<circle data-sources="${fused.points[i].sources.join(',')}" `)).join('') : points.join('');
   });
-  $('mapBadge').textContent = mode === 'demo' ? 'DEMO GEOMETRY' : fused.unplaced.length ? 'NEEDS SENSOR POSES' : 'LIVE COORDINATES';
-  $('mapSummary').textContent = `${fused.freshSensors}/4 fresh sensors · ${fused.points.length} combined points${fused.unplaced.length ? ' · Unplaced: ' + fused.unplaced.map(title).join(', ') : ''}${mode === 'demo' ? ' · demo mounts and distances' : ''}`;
+  $('mapBadge').textContent = mode === 'demo' ? 'TOP VIEW' : fused.unplaced.length ? 'NEEDS SENSOR POSES' : 'LIVE COORDINATES';
+  $('mapSummary').textContent = `${fused.freshSensors}/4 fresh sensors · ${fused.points.length} combined points${fused.unplaced.length ? ' · Unplaced: ' + fused.unplaced.map(title).join(', ') : ''}`;
 }
 // The dashboard map plus read-only copies shown as previews on the Settings and Demo tabs.
 const mapTargets = [{ main: true, svg: $('proximityMap'), grid: $('gridBackground'), rays: $('mapRays'), sensors: $('mapSensors'), points: $('mapPoints') }];
@@ -165,7 +165,7 @@ function addMapPreview(containerId) {
 }
 function cameraElement(id){
  const card=document.createElement('article');card.className='camera';card.id='camera-'+id;
- card.innerHTML=`<canvas aria-label="Illustrated demo view, not a live camera feed"></canvas><div class="cam-top"><span class="cam-label">${title(id).toUpperCase()} <span style="opacity:.5">/ 0${ids.indexOf(id)+1}</span></span><span class="cam-top-right"><span class="cam-status">ILLUSTRATED DEMO</span><button type="button" class="adjust-button cam-adjust" aria-label="${title(id)} sensor settings">${GEAR_ICON}</button></span></div><div class="cam-bottom"><span class="cam-note">No camera connected</span><button type="button" class="cam-connect">Connect camera ↗</button></div>`;
+ card.innerHTML=`<canvas aria-label="${title(id)} camera not connected"></canvas><div class="cam-top"><span class="cam-label">${title(id).toUpperCase()} <span style="opacity:.5">/ 0${ids.indexOf(id)+1}</span></span><span class="cam-top-right"><span class="cam-status">NO FEED</span><button type="button" class="adjust-button cam-adjust" aria-label="${title(id)} sensor settings">${GEAR_ICON}</button></span></div><div class="cam-bottom"><span class="cam-note"></span><button type="button" class="cam-connect">Connect camera ↗</button></div>`;
  card.querySelector('.cam-connect').onclick=()=>openDevices(id);
  card.querySelector('.cam-adjust').onclick=()=>openQuick('sensor',id);
  // Clicking the picture opens the same summary; video controls and buttons keep their own behavior.
@@ -184,9 +184,30 @@ function renderCameras(){
 function drawDemos() {
   ids.forEach(id => {
     const card = $('camera-' + id), canvas = card.querySelector('canvas');
-    if (canvas && !card.hidden) drawScene(canvas, id);
+    if (canvas && !card.hidden) drawPlaceholder(canvas, id);
   });
+  // Only the Demo tab shows the simulated obstacle; dashboard cards wait for a real camera.
   drawScene($('demoView'), $('demoSensor').value);
+}
+function drawPlaceholder(canvas, id) {
+  if (canvas.dataset.renderKey === 'placeholder') return;
+  canvas.dataset.renderKey = 'placeholder';
+  const w = canvas.width = 800, h = canvas.height = 470, c = canvas.getContext('2d');
+  const grad = c.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, '#1a242b'); grad.addColorStop(1, '#0e151a');
+  c.fillStyle = grad; c.fillRect(0, 0, w, h);
+  // Simple camera icon: body, lens, and viewfinder bump.
+  const cx = w / 2, cy = h / 2 - 28;
+  c.strokeStyle = '#7d9199'; c.lineWidth = 6; c.lineJoin = 'round';
+  c.beginPath(); if (c.roundRect) c.roundRect(cx - 62, cy - 38, 124, 82, 14); else c.rect(cx - 62, cy - 38, 124, 82); c.stroke();
+  c.beginPath(); c.moveTo(cx - 24, cy - 38); c.lineTo(cx - 14, cy - 54); c.lineTo(cx + 14, cy - 54); c.lineTo(cx + 24, cy - 38); c.stroke();
+  c.beginPath(); c.arc(cx, cy + 3, 22, 0, Math.PI * 2); c.stroke();
+  c.textAlign = 'center';
+  c.fillStyle = '#e1ebee'; c.font = '600 30px Segoe UI, Arial, sans-serif';
+  c.fillText('Connect a camera', cx, cy + 102);
+  c.fillStyle = '#8fa2aa'; c.font = '20px Segoe UI, Arial, sans-serif';
+  c.fillText(title(id) + ' view', cx, cy + 136);
+  canvas.setAttribute('aria-label', title(id) + ' camera not connected');
 }
 function drawScene(canvas, id) {
   const simulated = mode === 'demo', distance = sensors[id].distance;
@@ -226,10 +247,8 @@ function drawScene(canvas, id) {
     c.fillStyle = '#dfebc7'; c.fillText(label, van.x, labelY);
     canvas.setAttribute('aria-label', title(id) + ' simulated view: obstacle ' + L.metersToFeet(distance).toFixed(2) + ' feet away');
   } else {
-    canvas.setAttribute('aria-label', title(id) + ' camera placeholder. No simulated obstacle in live sensor mode.');
+    canvas.setAttribute('aria-label', title(id) + ' view. Simulated obstacles are off while live sensors are connected.');
   }
-  c.fillStyle = '#d4e2d166'; c.font = '12px Segoe UI'; c.textAlign = 'center';
-  c.fillText('ILLUSTRATED CAMERA PLACEHOLDER', 400, 402);
 }
 
 function updateCameraCount(){$('cameraCount').textContent=ids.filter(id=>cameras[id].kind==='live').length+' connected';}
@@ -247,7 +266,7 @@ function buildSetup(){
  $('cameraSetup').innerHTML=ids.map(id=>`<div class="setup-row"><label for="source-${id}">${title(id)} camera</label><div class="setup-inputs"><select id="source-${id}" aria-label="${title(id)} camera source"><option value="usb">USB webcam</option><option value="mjpeg">MJPEG / image</option><option value="video">Video URL</option></select><select id="usb-${id}" aria-label="${title(id)} USB device"><option value="">Default webcam</option></select><input hidden type="url" id="url-${id}" placeholder="http://camera/stream" aria-label="${title(id)} stream URL"><button id="connect-${id}">Connect</button><button id="remove-${id}" aria-label="Disconnect ${id} camera">Reset</button></div><p class="section-copy" id="cameraMessage-${id}">USB requires camera permission. Network feeds must be browser-compatible.</p></div>`).join('');
  ids.forEach(id=>{
   $('source-'+id).onchange=e=>{const usb=e.target.value==='usb';$('usb-'+id).hidden=!usb;$('url-'+id).hidden=usb;};
-  $('remove-'+id).onclick=()=>{stopCamera(id);$('cameraMessage-'+id).textContent='Camera disconnected. Demo illustration restored.';};
+  $('remove-'+id).onclick=()=>{stopCamera(id);$('cameraMessage-'+id).textContent='Camera disconnected.';};
   $('connect-'+id).onclick=()=>connectCamera(id);
  });
 }
@@ -316,13 +335,13 @@ function resetDemo() {
 $('resetDemo').onclick = () => { if (mode === 'demo') resetDemo(); };
 function setMode(next) {
   mode = next; const demo = next === 'demo';
-  $('modeBadge').textContent = demo ? '● DEMO MODE' : '● LIVE SENSOR MODE';
+  $('modeBadge').textContent = demo ? '● NO SENSORS' : '● LIVE SENSORS';
   ['obstacle', 'demoSensor', 'resetDemo', 'previewSensor', 'previewObstacle'].forEach(id => $(id).disabled = !demo);
-  $('previewMode').textContent = demo ? 'DEMO' : 'LIVE';
-  $('previewModeNote').textContent = demo ? 'Alerts begin at max range. Sound and buzz follow the closest obstacle inside that range.' : 'Showing live readings. Test distance works in demo mode.';
+  $('previewMode').textContent = demo ? 'NO SENSORS' : 'LIVE';
+  $('previewModeNote').textContent = demo ? 'Alerts begin at max range. Sound and buzz follow the closest obstacle inside that range.' : 'Showing live readings. Test distance works when no sensors are connected.';
   $('demoModeNote').hidden = demo;
-  $('demoModeNote').textContent = demo ? '' : 'Live sensors are connected. Choose Use demo in Connect devices to return to simulation.';
-  $('footerStatus').textContent = (demo ? '4 simulated sensors' : 'Live sensor input · stale after 3 seconds') + ' · settings saved on this browser';
+  $('demoModeNote').textContent = demo ? '' : 'Live sensors are connected. Choose Disconnect sensors in Connect devices to move obstacles here.';
+  $('footerStatus').textContent = (demo ? 'No sensors connected' : 'Live sensor input · stale after 3 seconds') + ' · settings saved on this browser';
 }
 
 // Tabs: Dashboard, Settings, Demo. The URL hash keeps the selected tab on reload.
@@ -347,7 +366,7 @@ function openSettings(targetId) {
 
 // Dashboard popups: a short summary of the clicked item, with a shortcut to its settings.
 const STATE_TEXT = { stale: 'No fresh data', clear: 'Outside alert range', approaching: 'Beeping', close: 'Full tone' };
-const CAMERA_TEXT = { demo: 'Not connected · illustrated view', connecting: 'Connecting', live: 'Connected', buffering: 'Buffering', error: 'Unavailable' };
+const CAMERA_TEXT = { demo: 'Not connected', connecting: 'Connecting', live: 'Connected', buffering: 'Buffering', error: 'Unavailable' };
 let quickState = null;
 function openQuick(kind, id) {
   quickState = { kind, id }; $('quick').dataset.signature = '';
@@ -377,7 +396,7 @@ function renderQuick() {
     rows.push(['Sensor / Pi', title($('lightSensor').value)],
       ['Flashes within', formatDistance(lightThresholdMeters(), 1) + ($('lightManual').checked ? ' · set manually' : ' · synced to Full tone at')],
       ['Light setting', $('lightEnabled').checked ? 'Enabled' : 'Disabled'], ['Status', $('lightStatus').textContent]);
-    note = mode === 'demo' ? 'Demo preview only. No hardware commands are sent.' : 'Changes reach the Pi only after Apply to Pi.';
+    note = mode === 'demo' ? 'No Pi connected. The light shows on screen only.' : 'Changes reach the Pi only after Apply to Pi.';
     target = 'settings-light'; label = 'Adjust warning light';
   } else {
     eyebrow = 'DRIVER BUZZ'; heading = 'Driver buzz';
@@ -437,19 +456,19 @@ $('connectSensors').onclick = () => {
   current.onerror = () => { if (socket === current) $('connectionStatus').textContent = 'Connection failed. Check the bridge address and network.'; };
   current.onclose = () => {
     if (socket !== current) return;
-    $('connectionStatus').textContent = 'Sensor connection closed. Readings unavailable. Reconnect or select Use demo.';
+    $('connectionStatus').textContent = 'Sensor connection closed. Readings unavailable. Reconnect, or choose Disconnect sensors.';
     invalidateReadings(); log('Sensor bridge disconnected.', 'approaching');
   };
 };
 $('disconnectSensors').onclick = () => {
   closePiSources();
   if (socket) { socket.onclose = null; socket.close(); socket = null; }
-  setMode('demo'); resetDemo(); $('connectionStatus').textContent = 'Using simulated distance readings.';
+  setMode('demo'); resetDemo(); $('connectionStatus').textContent = 'No sensor adapter connected.';
 };
 window.addEventListener('beforeunload', () => { ids.forEach(id => cameras[id].stream?.getTracks().forEach(t => t.stop())); socket?.close(); closePiSources(); audio.close(); });
 window.addEventListener('resize', drawDemos);
 buildSensors(); buildSetup(); addMapPreview('settingsMap'); addMapPreview('demoMap');
 ['mapAdjust', 'lightAdjust', 'buzzAdjust'].forEach(id => $(id).innerHTML = GEAR_ICON);
 renderCameras(); setMode(mode); showView(location.hash.slice(1)); syncDemoControl(); renderSensors();
-log('Telehandler demo ready. Use the Demo tab to move obstacles.'); setInterval(renderSensors, 100);
+log('Awarely ready.'); setInterval(renderSensors, 100);
 

@@ -255,3 +255,23 @@ dialog { background: #141f26; border-color: #41545d; border-radius: 18px; box-sh
   .mini-map svg, .demo-map-panel .mini-map svg { height: 260px; }
   .view-head h2 { font-size: 24px; }
 }
+
+/* Camera cards show a status note only when there is something to say. */
+.cam-note:empty { display: none; }
+
+/* Touch screens: larger slider knobs and tap targets. Desktop mice keep the compact look. */
+@media (pointer: coarse) {
+  input[type=range] { height: 40px; margin: 2px 0 8px; }
+  input[type=range]::-webkit-slider-runnable-track { height: 8px; }
+  input[type=range]::-webkit-slider-thumb { width: 28px; height: 28px; margin-top: -10px; }
+  input[type=range]::-moz-range-track { height: 8px; }
+  input[type=range]::-moz-range-thumb { width: 22px; height: 22px; }
+  .text-button { min-height: 40px; padding: 8px 4px !important; font-size: 12px; }
+  .adjust-button { width: 40px; height: 40px; }
+  .cam-adjust { width: 34px; height: 34px; }
+  .map-readout { min-height: 56px; }
+  .light-enable { min-height: 40px; }
+  .light-enable input[type=checkbox] { flex-basis: 40px; width: 40px; height: 24px; }
+  .light-enable input[type=checkbox]::after { width: 18px; height: 18px; }
+  .light-enable input[type=checkbox]:checked::after { left: 19px; }
+}

@@ -104,5 +104,5 @@ $('connectPi').onclick = () => {
   const bridge = { base, key, sequence: -1, sensor: null, stopped: false, videoAttached: false };
   piSources.set(base, bridge); $('piKey').value = ''; piMessage('Connecting to Pi…'); pollPi(bridge);
 };
-$('disconnectPi').onclick = () => { closePiSources(); renderSensors(); piMessage('Pi devices disconnected. Choose Use demo to return to simulation.'); };
+$('disconnectPi').onclick = () => { closePiSources(); renderSensors(); piMessage('Pi devices disconnected.'); };
 if (location.port === '8080') $('piUrl').value = location.origin;
