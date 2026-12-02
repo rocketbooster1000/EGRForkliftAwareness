@@ -27,8 +27,14 @@ def open_vl53l4cx(timing_budget_ms):
 
 
 class TimeOfFlight:
-    def __init__(self, max_distance=4.0, timing_budget_ms=200, driver=None, opener=None, retry_seconds=RETRY_SECONDS):
+    def __init__(self, max_distance=4.0, timing_budget_ms=200, driver=None, opener=None, retry_seconds=RETRY_SECONDS,
+                 xshut_pin=None, xshut=None):
+        """xshut_pin: BCM GPIO wired to the sensor's XSHUT. The sensor stays off
+        while XSHUT is low, so the reader drives it high (and pulses it to reset
+        the sensor) before every connection attempt. ``xshut`` lets tests pass a
+        stand-in output with on() and off()."""
         self.max_distance = max_distance
+        self._xshut_pin, self._xshut = xshut_pin, xshut
         self._lock = threading.Lock()
         self._latest = None  # (centimeters, monotonic time); 0 cm means no reliable target
         self._error = None
@@ -47,10 +53,22 @@ class TimeOfFlight:
         if changed:
             logging.warning("Laser (ToF) sensor unavailable, retrying every %.0f s: %s", self._retry, message)
 
+    def _power_up(self):
+        """Hold XSHUT low briefly, then high, so the sensor boots fresh."""
+        if self._xshut is None and self._xshut_pin is not None:
+            from gpiozero import DigitalOutputDevice
+            self._xshut = DigitalOutputDevice(self._xshut_pin, initial_value=False)
+        if self._xshut is not None:
+            self._xshut.off()
+            self._stop.wait(0.01)
+            self._xshut.on()
+            self._stop.wait(0.05)  # the sensor needs a few milliseconds to boot
+
     def _run(self):
         while not self._stop.is_set():
             if self._sensor is None:
                 try:
+                    self._power_up()
                     sensor = self._open()
                     sensor.start_ranging()
                     self._sensor = sensor
@@ -99,3 +117,10 @@ class TimeOfFlight:
                 self._sensor.stop_ranging()
         except Exception:
             pass
+        if self._xshut is not None:
+            try:
+                self._xshut.off()  # switch the sensor off with the bridge
+                if self._xshut_pin is not None:
+                    self._xshut.close()
+            except Exception:
+                pass

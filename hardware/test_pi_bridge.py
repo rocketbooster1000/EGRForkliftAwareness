@@ -129,13 +129,39 @@ class BridgeTests(unittest.TestCase):
         self.assertAlmostEqual(packet["distance_m"], 1.5)
         self.assertEqual(packet["range_status"], "valid")
 
+    def test_xshut_is_driven_high_before_the_sensor_opens(self):
+        events = []
+        class FakePin:
+            def on(self): events.append("high")
+            def off(self): events.append("low")
+        laser = FakeLaser(95.0)
+        def opener():
+            events.append("open")
+            return laser
+        tof = TimeOfFlight(opener=opener, xshut=FakePin())
+        try:
+            for _ in range(200):
+                if tof.distance_cm() is not None:
+                    break
+                time.sleep(0.01)
+            self.assertEqual(events[:3], ["low", "high", "open"])  # reset pulse, then connect
+            self.assertEqual(tof.distance_cm(), 95.0)
+        finally:
+            tof.close()
+        self.assertEqual(events[-1], "low")  # stopping the bridge switches the sensor off
+
     def test_laser_options(self):
         args = parse_args(["--tof"])
         self.assertTrue(args.tof)
         self.assertEqual(args.tof_max_distance, 4.0)
         self.assertEqual(args.mismatch_ft, 1.0)
-        with self.assertRaises(SystemExit):
-            parse_args(["--tof", "--light-pin", "3"])  # BCM 3 is the laser's I2C clock
+        self.assertEqual(args.tof_xshut_pin, 27)
+        self.assertEqual(parse_args(["--tof", "--tof-xshut-pin", "0"]).tof_xshut_pin, 0)  # XSHUT not wired
+        for bad in (["--tof", "--light-pin", "3"],          # BCM 3 is the laser's I2C clock
+                    ["--tof", "--light-pin", "27"],         # BCM 27 is the laser's XSHUT
+                    ["--tof", "--tof-xshut-pin", "17"]):    # BCM 17 is the ultrasonic trigger
+            with self.assertRaises(SystemExit):
+                parse_args(bad)
 
     def test_pose_validation_and_local_only_default(self):
         self.assertEqual(parse_args([]).host, "127.0.0.1")

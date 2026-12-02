@@ -79,12 +79,18 @@ A VL53L4CX laser time-of-flight sensor can run next to the ultrasonic, pointing 
 | GND | Ground (pin 6) |
 | SDA | BCM 2 / SDA (pin 3) |
 | SCL | BCM 3 / SCL (pin 5) |
+| XSHUT | BCM 27 (pin 13) |
+| GPIO1 | not connected |
 
-Turn on I2C once with `sudo raspi-config nonint do_i2c 0`, reboot, then check that the sensor appears at address `29`:
+The sensor stays switched off while XSHUT is low, so the bridge drives BCM 27 high (and pulses it to reset the sensor) before connecting. Use `--tof-xshut-pin` for a different GPIO, or `--tof-xshut-pin 0` if your board ties XSHUT on by itself.
+
+Turn on I2C once with `sudo raspi-config nonint do_i2c 0`, reboot, then switch the sensor on by hand and check that it appears at address `29`:
 
 ```sh
-sudo apt install -y i2c-tools && i2cdetect -y 1
+sudo apt install -y i2c-tools && pinctrl set 27 op dh && i2cdetect -y 1
 ```
+
+An empty grid means the sensor is not answering: check power, the four wires, and the header soldering. A scan that takes a minute or more instead of a second means something is holding the I2C lines low, usually an unpowered sensor or a wire one pin off.
 
 **Install the driver.** The bridge uses pdaderko's community driver (MIT license), which runs the sensor in long-distance mode and reaches roughly 3.6–4 m. Run these from the project folder:
 

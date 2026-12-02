@@ -174,7 +174,7 @@ class CaptureWorker(threading.Thread):
             dc = DepthCamera(camera=camera, sensor=sensor, cal_file=self.args.cal_file)
             if self.args.tof:
                 from tof_sensor import TimeOfFlight
-                tof = TimeOfFlight(max_distance=self.args.tof_max_distance)
+                tof = TimeOfFlight(max_distance=self.args.tof_max_distance, xshut_pin=self.args.tof_xshut_pin or None)
             mismatch_m = self.args.mismatch_ft * 0.3048
             scale = dc.cal.get("scale", 1.0)
             if isinstance(scale, bool) or not isinstance(scale, (int, float)) or not math.isfinite(scale) or scale <= 0:
@@ -387,6 +387,7 @@ def parse_args(argv=None):
     parser.add_argument("--max-distance", type=float, default=4.0, help="Configured ultrasonic maximum in meters")
     parser.add_argument("--tof", action="store_true", help="Also read a VL53L4CX laser (ToF) sensor on I2C and average it with the ultrasonic")
     parser.add_argument("--tof-max-distance", type=float, default=4.0, help="Laser readings at or beyond this many meters count as out of range")
+    parser.add_argument("--tof-xshut-pin", type=int, default=27, help="BCM GPIO wired to the laser's XSHUT (default 27); use 0 if XSHUT is not wired")
     parser.add_argument("--mismatch-ft", type=float, default=1.0, help="Warn when the two sensors differ by more than this many feet")
     parser.add_argument("--fps", type=float, default=10)
     parser.add_argument("--people-every", type=int, default=5)
@@ -404,10 +405,13 @@ def parse_args(argv=None):
     if not (math.isfinite(args.tof_max_distance) and 0 < args.tof_max_distance <= 10
             and math.isfinite(args.mismatch_ft) and 0.1 <= args.mismatch_ft <= 15):
         parser.error("Laser maximum must be 0–10 m and the mismatch warning 0.1–15 ft")
-    # With the laser sensor, BCM 2 and 3 are its I2C data and clock lines.
-    used = (args.trigger, args.echo) + ((2, 3) if args.tof else ())
+    # With the laser sensor, BCM 2 and 3 are its I2C data and clock lines, plus its XSHUT pin.
+    xshut = args.tof_xshut_pin if args.tof and args.tof_xshut_pin else None
+    if xshut is not None and (xshut not in range(4, 28) or xshut in (args.trigger, args.echo)):
+        parser.error("Laser XSHUT pin must be an unused BCM GPIO between 4 and 27")
+    used = (args.trigger, args.echo) + ((2, 3) if args.tof else ()) + ((xshut,) if xshut is not None else ())
     if args.light_pin is not None and (args.light_pin not in range(2, 28) or args.light_pin in used):
-        parser.error("Light pin must be an unused BCM GPIO between 2 and 27" + (" (not 2 or 3, which the laser uses)" if args.tof else ""))
+        parser.error("Light pin must be an unused BCM GPIO between 2 and 27" + (" (not 2, 3, or the laser's XSHUT pin)" if args.tof else ""))
     if args.pose:
         try:
             validate_pose(dict(zip(("x_m", "y_m", "yaw_deg"), args.pose)))
